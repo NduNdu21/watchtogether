@@ -18,8 +18,8 @@ Keep the unzipped folder where it is afterwards. The browser loads the extension
 
 1. Start FaceTime.
 2. Both of you open the same movie on cinejoy.pk.
-3. Both click the WatchTogether icon, enter your name and the same room code, and press **Join**.
-4. A "Synced with ..." pill appears on the page. From now on, whoever presses play, pause or skips, the other player follows.
+3. Both click the WatchTogether icon, enter your name and the same room code, and press **Join room**.
+4. A pill appears in the corner of the video once you're connected (it stays hidden until then). It reads "In room, waiting for a friend" while you're alone, and "Synced with ..." once the other person joins. From now on, whoever presses play, pause or skips, the other player follows.
 
 ## The server
 
@@ -29,7 +29,10 @@ The free Render server goes to sleep when nobody uses it, so the first connectio
 
 ## If something's off
 
-- **No "Synced with" pill:** reload the movie page and make sure you're on cinejoy.pk.
+- **No pill at all:** reload the movie page and make sure you're on cinejoy.pk.
+- **Pill says "In room, waiting for a friend":** the other person hasn't joined yet, or used a different room code.
+- **Amber "Reconnecting…" pill:** the connection dropped; it comes back by itself.
+- **"... is on a different video":** you two have different movies or episodes open, so syncing is paused until you're on the same one.
 - **Stuck on "Connecting":** the server may still be waking up, so give it a minute. If it never connects, check the server address under Advanced.
 - **Out of sync:** press pause, then play.
 
@@ -50,10 +53,17 @@ Try the extension without cinejoy.pk using the local test page (serves on port 8
 
     node extension/test-page/serve.js
 
+Run the end-to-end tests. They open real browser windows with the extension loaded, start the server and the test page themselves, and take a few minutes. Playwright is installed only in that folder:
+
+    cd extension/test-page/e2e && npm install && npx playwright install chromium
+    node sync-e2e.js    # play/pause/seek/buffering/late join/different video/slow seek/reconnect
+    node popup-e2e.js   # popup join, server restart, rejoin
+
 What's in `extension/`:
 
 - `manifest.json`: the extension's settings and permissions
 - `background.js`: keeps the connection to the server and passes messages between the popup and the pages
+- `config.js`: the default server address
 - `connection.js`: the WebSocket connection, with reconnecting and keep-alive pings
 - `content.js`: runs on the movie page, hooks the video, shows the pill and toasts
 - `video-finder.js`: checks the site is allowed and picks the real movie video (not an ad)
@@ -62,7 +72,7 @@ What's in `extension/`:
 - `popup.html`, `popup.css`, `popup.js`: the small window where you join a room
 - `overlay.css`: styling for the on-page pill and toasts
 - `*.test.js`: tests
-- `test-page/`: a local page with sample videos for testing
+- `test-page/`: a local page with sample videos for testing; `test-page/e2e/` holds the end-to-end tests
 - `icons/`: toolbar icons
 
 `render.yaml` describes the free Render web service that runs `server/`.

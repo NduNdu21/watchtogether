@@ -1,0 +1,13 @@
+{
+  "name": "watchtogether-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end tests: two Chromium profiles with the extension loaded, against a local relay.",
+  "scripts": {
+    "sync": "node sync-e2e.js",
+    "popup": "node popup-e2e.js"
+  },
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}
