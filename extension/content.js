@@ -4,6 +4,7 @@
   const HEARTBEAT_MS = 3000;
   const TOAST_MS = 2000;
   const FADE_MS = 3000;
+  const SEEK_PENDING_MS = 10000; // a programmatic seek on a slow stream can take seconds to finish
 
   let sync = WTSync.createSync({}); // recreated on each connect so no stale leader/buffering state survives
   let video = null;
@@ -12,8 +13,9 @@
   let st = { status: "idle", members: [], selfId: null, buffering: null };
   let joinRequested = false;
   let bufferingSent = false;
-  let ignoreSeeked = 0;
+  let pendingSeek = null; // {time, until}: a seek we started; its `seeked` is not a user action
   let active = false; // only the bg-elected frame syncs and shows the overlay
+  let wasConnected = false; // been in a room since the last leave: show "Reconnecting…" while connecting
 
   // ---------- messaging ----------
   function toBg(msg) {
@@ -59,6 +61,8 @@
   }
 
   function deactivate() {
+    // Don't leave the partner paused waiting for a `ready` this frame will never send.
+    if (active && bufferingSent && video && st.status === "connected") sendEvent(sync.onLocal("ready", snap()));
     active = false;
     joinRequested = false;
     bufferingSent = false;
@@ -94,6 +98,13 @@
 
   function renderPill() {
     if (!pill) return;
+    if (st.status === "connecting" && wasConnected) {
+      pill.hidden = false;
+      pill.classList.add("wt-buffering");
+      pillText.textContent = "Reconnecting…";
+      wakePill();
+      return;
+    }
     if (st.status !== "connected") {
       pill.hidden = true;
       return;
@@ -116,18 +127,22 @@
   // ---------- video ----------
   const snap = () => ({ time: video.currentTime, paused: video.paused });
 
+  // Seek on our own behalf. The resulting `seeked` is swallowed however long the seek takes
+  // (the 800 ms echo window in sync.js is too short for streaming seeks).
+  function programmaticSeek(t) {
+    pendingSeek = { time: t, until: Date.now() + SEEK_PENDING_MS };
+    video.currentTime = t;
+  }
+
   function applyActions(actions) {
     for (const a of actions) {
       if (a.type === "toast") showToast(a.text);
       else if (a.type === "reply") sendEvent(a.event);
       else if (a.type === "seek") {
-        video.currentTime = a.time;
+        programmaticSeek(a.time);
       } else if (a.type === "play" || a.type === "pause") {
         // Keep the echo time within sync's tolerance without producing an unexpected seek event.
-        if (Math.abs(video.currentTime - a.time) >= 0.5) {
-          ignoreSeeked++;
-          video.currentTime = a.time;
-        }
+        if (Math.abs(video.currentTime - a.time) >= 0.5) programmaticSeek(a.time);
         if (a.type === "play") {
           const p = video.play();
           if (p && p.catch) p.catch(() => {});
@@ -148,10 +163,12 @@
   }
 
   function attach(v) {
+    if (active && bufferingSent && video && st.status === "connected") sendEvent(sync.onLocal("ready", snap()));
     if (detach) detach();
     video = v;
     if (!v) return;
     bufferingSent = false;
+    pendingSeek = null;
     const local = (kind) => { if (active && st.status === "connected") sendEvent(sync.onLocal(kind, snap())); };
     const on = {
       timeupdate: () => { sync.setLocalTime(v.currentTime); sync.setPaused(v.paused); },
@@ -164,7 +181,10 @@
       },
       seeked: () => {
         sync.setLocalTime(v.currentTime);
-        if (ignoreSeeked > 0) { ignoreSeeked--; return; }
+        const p = pendingSeek;
+        pendingSeek = null;
+        // Ours, unless the user seeked elsewhere meanwhile (the browser merges the two seeks).
+        if (p && Date.now() < p.until && Math.abs(v.currentTime - p.time) < 1) return;
         if (!active) return;
         local("seek");
       },
@@ -174,7 +194,7 @@
         local("buffering");
         renderPill();
       },
-      hello: () => sendHello(),
+      hello: () => { sync.setDuration(v.duration); sendHello(); },
       ready: () => {
         if (!bufferingSent) return;
         bufferingSent = false;
@@ -193,6 +213,7 @@
     v.addEventListener("durationchange", on.hello);
     sync.setLocalTime(v.currentTime);
     sync.setPaused(v.paused);
+    sync.setDuration(v.duration);
     heartbeatTimer = setInterval(() => {
       if (st.status === "connected") sendEvent(sync.heartbeat(snap()));
     }, HEARTBEAT_MS);
@@ -220,34 +241,44 @@
       buffering: msg.buffering || null,
     };
     if (st.status === "connected") {
+      wasConnected = true;
       if (!joinRequested) {
         joinRequested = true;
-        sync = WTSync.createSync({});
+        sync = WTSync.createSync({ selfId: st.selfId || null });
         bufferingSent = false;
-        if (video) { sync.setLocalTime(video.currentTime); sync.setPaused(video.paused); }
+        if (video) {
+          sync.setLocalTime(video.currentTime);
+          sync.setPaused(video.paused);
+          sync.setDuration(video.duration);
+        }
         sendEvent(sync.joinRequest());
       }
     } else {
       joinRequested = false;
+      if (st.status === "idle") wasConnected = false;
     }
     renderPill();
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg && msg.type === "ping") { sendResponse(true); return; }
+    if (msg && msg.type === "ping") {
+      // Only a live, synced frame keeps its election; staying silent lets bg pick a new one.
+      if (video && active) sendResponse(true);
+      return;
+    }
     if (!video || !msg) return;
     if (msg.type === "demoted") deactivate();
     else if (msg.type === "status") activate(msg);
     else if (msg.type === "event" && msg.event && active) {
       sync.setLocalTime(video.currentTime);
       sync.setPaused(video.paused);
-      applyActions(sync.onRemote(msg.event, (msg.from && msg.from.name) || "Someone"));
+      applyActions(sync.onRemote(msg.event, (msg.from && msg.from.name) || "Someone", msg.from && msg.from.id));
     }
   });
 
   WTFinder.watch(document, (v) => {
+    if (!v) deactivate(); // before detaching, so a pending `ready` can still be sent
     attach(v);
     if (v) sendHello();
-    else deactivate();
   });
 })();
