@@ -1,6 +1,6 @@
-importScripts("connection.js", "frames.js");
+importScripts("config.js", "connection.js", "frames.js");
 
-const DEFAULT_URL = "ws://localhost:8787";
+const DEFAULT_URL = WTConfig.DEFAULT_SERVER_URL;
 const conn = WTConnection.createConnection({
   makeSocket: (url) => new WebSocket(url),
   setTimer: (fn, ms) => setTimeout(fn, ms),

@@ -1,4 +1,4 @@
-const DEFAULT_URL = "ws://localhost:8787";
+const DEFAULT_URL = WTConfig.DEFAULT_SERVER_URL;
 const $ = (id) => document.getElementById(id);
 
 function render(s) {
