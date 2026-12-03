@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WatchTogether test page</title>
+<style>body{background:#111;color:#eee;font:14px sans-serif;padding:16px}video,iframe{width:320px;height:180px;display:block;margin:8px 0;border:0}</style>
+<h1>WatchTogether test page</h1>
+<p>Short (10 s, like an ad) and long (5 min, the "movie").</p>
+<video id="short" src="short.mp4" controls muted></video>
+<div id="slot"><video id="long" src="long.mp4" controls muted></video></div>
+<button id="swap">Swap long video element</button>
+<p>Cross-origin iframe (port 8001, serve this dir there too):</p>
+<iframe id="inner" src="http://localhost:8001/frame.html"></iframe>
+<script>
+document.getElementById("swap").onclick = () => {
+  const slot = document.getElementById("slot");
+  slot.innerHTML = "";
+  const v = document.createElement("video");
+  v.id = "long"; v.src = "long.mp4"; v.controls = true; v.muted = true;
+  slot.appendChild(v);
+};
+</script>
