@@ -5,7 +5,7 @@
   const TOAST_MS = 2000;
   const FADE_MS = 3000;
 
-  const sync = WTSync.createSync({});
+  let sync = WTSync.createSync({}); // recreated on each connect so no stale leader/buffering state survives
   let video = null;
   let detach = null;
   let heartbeatTimer = null;
@@ -152,7 +152,7 @@
     video = v;
     if (!v) return;
     bufferingSent = false;
-    const local = (kind) => { if (active) sendEvent(sync.onLocal(kind, snap())); };
+    const local = (kind) => { if (active && st.status === "connected") sendEvent(sync.onLocal(kind, snap())); };
     const on = {
       timeupdate: () => { sync.setLocalTime(v.currentTime); sync.setPaused(v.paused); },
       play: () => { sync.setPaused(false); sync.setLocalTime(v.currentTime); local("play"); },
@@ -169,7 +169,7 @@
         local("seek");
       },
       waiting: () => {
-        if (!active || bufferingSent || v.seeking) return;
+        if (!active || st.status !== "connected" || bufferingSent || v.seeking) return;
         bufferingSent = true;
         local("buffering");
         renderPill();
@@ -194,7 +194,7 @@
     sync.setLocalTime(v.currentTime);
     sync.setPaused(v.paused);
     heartbeatTimer = setInterval(() => {
-      sendEvent(sync.heartbeat(snap()));
+      if (st.status === "connected") sendEvent(sync.heartbeat(snap()));
     }, HEARTBEAT_MS);
     detach = () => {
       v.removeEventListener("timeupdate", on.timeupdate);
@@ -222,6 +222,9 @@
     if (st.status === "connected") {
       if (!joinRequested) {
         joinRequested = true;
+        sync = WTSync.createSync({});
+        bufferingSent = false;
+        if (video) { sync.setLocalTime(video.currentTime); sync.setPaused(video.paused); }
         sendEvent(sync.joinRequest());
       }
     } else {
@@ -230,7 +233,8 @@
     renderPill();
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg && msg.type === "ping") { sendResponse(true); return; }
     if (!video || !msg) return;
     if (msg.type === "demoted") deactivate();
     else if (msg.type === "status") activate(msg);

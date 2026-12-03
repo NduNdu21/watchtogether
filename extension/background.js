@@ -81,15 +81,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!sender.tab) { sendResponse({ type: "demoted" }); return; }
     tabsReady.then(() => {
       const tabId = sender.tab.id;
-      const r = WTFrames.elect(tabs.get(tabId) || null, {
-        frameId: sender.frameId || 0,
-        duration: msg.duration,
-        area: msg.area,
-      });
+      const cur = tabs.get(tabId) || null;
+      const cand = { frameId: sender.frameId || 0, duration: msg.duration, area: msg.area };
+      const r = WTFrames.elect(cur, cand);
+      if (!r.won) {
+        // The incumbent may be dead (iframe reloaded under a new frameId); if it doesn't answer, take over.
+        chrome.tabs.sendMessage(tabId, { type: "ping" }, { frameId: cur.frameId }).then(
+          () => sendResponse({ type: "demoted" }),
+          () => {
+            tabs.set(tabId, cand);
+            saveTabs();
+            sendResponse({ type: "status", ...lastStatus });
+          }
+        );
+        return;
+      }
       tabs.set(tabId, r.elected);
       saveTabs();
       if (r.demoted !== null) chrome.tabs.sendMessage(tabId, { type: "demoted" }, { frameId: r.demoted }).catch(() => {});
-      sendResponse(r.won ? { type: "status", ...lastStatus } : { type: "demoted" });
+      sendResponse({ type: "status", ...lastStatus });
     });
     return true;
   } else if (msg.type === "status?") {
