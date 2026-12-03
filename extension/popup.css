@@ -1,0 +1,18 @@
+body { margin: 0; background: #1c1b22; }
+.wt-popup { width: 280px; background: #1c1b22; color: #f2f0f7; padding: 16px; box-sizing: border-box; font-family: -apple-system, system-ui, sans-serif; }
+.wt-popup h4 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.wt-logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, #ff6b8b, #a46bff); display: inline-block; }
+.wt-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #a09cad; margin: 10px 0 4px; }
+.wt-input { width: 100%; box-sizing: border-box; background: #2a2833; border: 1px solid #3a3745; border-radius: 8px; padding: 9px 10px; color: #f2f0f7; font-size: 14px; }
+.wt-btn { width: 100%; margin-top: 12px; padding: 10px; border: 0; border-radius: 8px; background: linear-gradient(135deg, #ff6b8b, #a46bff); color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+.wt-btn.ghost { background: #2a2833; color: #d8d4e3; font-weight: 500; }
+.wt-status { display: flex; align-items: center; gap: 8px; background: #2a2833; border-radius: 8px; padding: 10px; font-size: 13px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
+.dot.green { background: #3ddc84; box-shadow: 0 0 6px #3ddc84; }
+.dot.amber { background: #ffb547; box-shadow: 0 0 6px #ffb547; }
+.dot.grey { background: #77737f; }
+.wt-people { margin-top: 10px; font-size: 13px; color: #d8d4e3; line-height: 1.8; }
+.wt-small { font-size: 12px; color: #a09cad; margin-top: 8px; }
+.wt-adv { margin-top: 10px; font-size: 12px; color: #a09cad; }
+.wt-adv summary { cursor: pointer; }
+[hidden] { display: none !important; }
