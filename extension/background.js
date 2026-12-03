@@ -1,4 +1,4 @@
-importScripts("connection.js");
+importScripts("connection.js", "frames.js");
 
 const DEFAULT_URL = "ws://localhost:8787";
 const conn = WTConnection.createConnection({
@@ -8,21 +8,27 @@ const conn = WTConnection.createConnection({
 });
 
 let lastStatus = { status: "idle", room: null, members: [], selfId: null, buffering: null };
-let tabs = new Set();
+// tabId -> {frameId, duration, area}: the one frame per tab that talks to us.
+const tabs = new Map();
 const tabsReady = chrome.storage.session
-  ? chrome.storage.session.get("tabs").then((r) => { (r.tabs || []).forEach((t) => tabs.add(t)); }).catch(() => {})
+  ? chrome.storage.session.get("tabs").then((r) => {
+      const saved = r.tabs;
+      if (saved && !Array.isArray(saved)) for (const [id, e] of Object.entries(saved)) tabs.set(Number(id), e);
+    }).catch(() => {})
   : Promise.resolve();
 
 function saveTabs() {
-  if (chrome.storage.session) chrome.storage.session.set({ tabs: [...tabs] }).catch(() => {});
+  if (chrome.storage.session) chrome.storage.session.set({ tabs: Object.fromEntries(tabs) }).catch(() => {});
 }
 
 function toTabs(msg) {
-  for (const id of [...tabs]) {
-    chrome.tabs.sendMessage(id, msg).catch(() => {
-      // tab gone or no content script; forget it
-      tabs.delete(id);
-      saveTabs();
+  for (const [id, e] of [...tabs]) {
+    chrome.tabs.sendMessage(id, msg, { frameId: e.frameId }).catch(() => {
+      // frame/tab gone; clear its election (unless a newer frame took over) so the next hello wins
+      if (tabs.get(id) === e || (tabs.get(id) && tabs.get(id).frameId === e.frameId)) {
+        tabs.delete(id);
+        saveTabs();
+      }
     });
   }
 }
@@ -66,12 +72,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "event") {
-    conn.send(msg.event);
+    if (!sender.tab) return;
+    tabsReady.then(() => {
+      const e = tabs.get(sender.tab.id);
+      if (e && e.frameId === sender.frameId) conn.send(msg.event);
+    });
   } else if (msg.type === "hello") {
-    if (sender.tab) {
-      tabsReady.then(() => { tabs.add(sender.tab.id); saveTabs(); });
-    }
-    sendResponse({ type: "status", ...lastStatus });
+    if (!sender.tab) { sendResponse({ type: "demoted" }); return; }
+    tabsReady.then(() => {
+      const tabId = sender.tab.id;
+      const r = WTFrames.elect(tabs.get(tabId) || null, {
+        frameId: sender.frameId || 0,
+        duration: msg.duration,
+        area: msg.area,
+      });
+      tabs.set(tabId, r.elected);
+      saveTabs();
+      if (r.demoted !== null) chrome.tabs.sendMessage(tabId, { type: "demoted" }, { frameId: r.demoted }).catch(() => {});
+      sendResponse(r.won ? { type: "status", ...lastStatus } : { type: "demoted" });
+    });
+    return true;
   } else if (msg.type === "status?") {
     sendResponse({ type: "status", ...lastStatus });
   }

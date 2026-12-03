@@ -13,20 +13,23 @@
   let joinRequested = false;
   let bufferingSent = false;
   let ignoreSeeked = 0;
+  let active = false; // only the bg-elected frame syncs and shows the overlay
 
   // ---------- messaging ----------
   function toBg(msg) {
     try {
       const p = chrome.runtime.sendMessage({ to: "bg", ...msg }, (res) => {
         void chrome.runtime.lastError;
-        if (msg.type === "hello" && res && res.type === "status") handleStatus(res);
+        if (msg.type !== "hello") return;
+        if (res && res.type === "status") activate(res);
+        else deactivate();
       });
       if (p && p.catch) p.catch(() => {});
     } catch {
       // extension context invalidated (reloaded); nothing to do
     }
   }
-  const sendEvent = (event) => event && toBg({ type: "event", event });
+  const sendEvent = (event) => active && event && toBg({ type: "event", event });
 
   // ---------- overlay ----------
   let root, pill, pillText, toastEl, toastTimer, fadeTimer;
@@ -47,6 +50,24 @@
     toastEl.hidden = true;
     root.append(pill, toastEl);
     mount();
+  }
+
+  function activate(status) {
+    active = true;
+    if (!root) buildOverlay();
+    handleStatus(status);
+  }
+
+  function deactivate() {
+    active = false;
+    joinRequested = false;
+    bufferingSent = false;
+    clearTimeout(toastTimer);
+    clearTimeout(fadeTimer);
+    if (root) {
+      root.remove();
+      root = pill = pillText = toastEl = null;
+    }
   }
 
   function mount() {
@@ -117,12 +138,21 @@
     }
   }
 
+  function sendHello() {
+    if (!video) return;
+    toBg({
+      type: "hello",
+      duration: Number.isFinite(video.duration) ? video.duration : null,
+      area: (video.clientWidth || 0) * (video.clientHeight || 0),
+    });
+  }
+
   function attach(v) {
     if (detach) detach();
     video = v;
     if (!v) return;
     bufferingSent = false;
-    const local = (kind) => sendEvent(sync.onLocal(kind, snap()));
+    const local = (kind) => { if (active) sendEvent(sync.onLocal(kind, snap())); };
     const on = {
       timeupdate: () => { sync.setLocalTime(v.currentTime); sync.setPaused(v.paused); },
       play: () => { sync.setPaused(false); sync.setLocalTime(v.currentTime); local("play"); },
@@ -135,14 +165,16 @@
       seeked: () => {
         sync.setLocalTime(v.currentTime);
         if (ignoreSeeked > 0) { ignoreSeeked--; return; }
+        if (!active) return;
         local("seek");
       },
       waiting: () => {
-        if (bufferingSent || v.seeking) return;
+        if (!active || bufferingSent || v.seeking) return;
         bufferingSent = true;
         local("buffering");
         renderPill();
       },
+      hello: () => sendHello(),
       ready: () => {
         if (!bufferingSent) return;
         bufferingSent = false;
@@ -157,6 +189,8 @@
     v.addEventListener("waiting", on.waiting);
     v.addEventListener("playing", on.ready);
     v.addEventListener("canplay", on.ready);
+    v.addEventListener("loadedmetadata", on.hello);
+    v.addEventListener("durationchange", on.hello);
     sync.setLocalTime(v.currentTime);
     sync.setPaused(v.paused);
     heartbeatTimer = setInterval(() => {
@@ -170,6 +204,8 @@
       v.removeEventListener("waiting", on.waiting);
       v.removeEventListener("playing", on.ready);
       v.removeEventListener("canplay", on.ready);
+      v.removeEventListener("loadedmetadata", on.hello);
+      v.removeEventListener("durationchange", on.hello);
       clearInterval(heartbeatTimer);
       detach = null;
     };
@@ -196,8 +232,9 @@
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (!video || !msg) return;
-    if (msg.type === "status") handleStatus(msg);
-    else if (msg.type === "event" && msg.event) {
+    if (msg.type === "demoted") deactivate();
+    else if (msg.type === "status") activate(msg);
+    else if (msg.type === "event" && msg.event && active) {
       sync.setLocalTime(video.currentTime);
       sync.setPaused(video.paused);
       applyActions(sync.onRemote(msg.event, (msg.from && msg.from.name) || "Someone"));
@@ -206,9 +243,7 @@
 
   WTFinder.watch(document, (v) => {
     attach(v);
-    if (v) {
-      if (!root) buildOverlay();
-      toBg({ type: "hello" });
-    }
+    if (v) sendHello();
+    else deactivate();
   });
 })();
