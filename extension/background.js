@@ -46,7 +46,10 @@ async function resume() {
   if (s.joined && s.room && s.name) conn.resume(since, s.serverUrl || DEFAULT_URL, s.room, s.name);
 }
 
-// Single resume per worker start (covers browser startup, install and wake-ups).
+// The onStartup listener is what makes the browser wake this worker at launch;
+// the top-level call covers every other worker start (wake-ups, reload).
+// conn.resume() is a no-op if a connection is already active, so the duplicate is harmless.
+chrome.runtime.onStartup.addListener(resume);
 resume();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
