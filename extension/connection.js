@@ -2,8 +2,10 @@
   const PING_MS = 20000;
   const BASE_MS = 1000;
   const MAX_MS = 10000;
+  const DEAD_MS = 10000; // no message this long after a ping: the socket is dead
+  const JITTER = 0.2; // +-20% on reconnect delays so two clients don't retry in lockstep
 
-  function createConnection({ makeSocket, setTimer, clearTimer }) {
+  function createConnection({ makeSocket, setTimer, clearTimer, random = Math.random }) {
     let statusCbs = [];
     let eventCbs = [];
     let params = null; // {url, room, name} while we want to be connected
@@ -11,6 +13,7 @@
     let attempt = 0;
     let retryTimer = null;
     let pingTimer = null;
+    let deadTimer = null;
     let state = idleState();
     let epoch = 0; // bumped by every explicit connect()/leave()
 
@@ -21,8 +24,12 @@
       const snap = { ...state, members: state.members.slice() };
       statusCbs.forEach((cb) => cb(snap));
     }
+    function clearDead() {
+      if (deadTimer !== null) { clearTimer(deadTimer); deadTimer = null; }
+    }
     function stopPing() {
       if (pingTimer !== null) { clearTimer(pingTimer); pingTimer = null; }
+      clearDead();
     }
     function startPing(s) {
       stopPing();
@@ -30,6 +37,13 @@
         if (sock !== s || s.readyState !== 1) return;
         s.send(JSON.stringify({ type: "ping" }));
         pingTimer = setTimer(tick, PING_MS);
+        clearDead();
+        deadTimer = setTimer(() => {
+          deadTimer = null;
+          if (sock !== s) return;
+          try { s.close(); } catch (e) {}
+          lost(s); // don't wait for a close event that may take minutes on a dead link
+        }, DEAD_MS);
       };
       pingTimer = setTimer(tick, PING_MS);
     }
@@ -48,6 +62,7 @@
       };
       s.onmessage = (ev) => {
         if (sock !== s) return;
+        clearDead();
         let msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         if (msg.type === "welcome") {
@@ -65,19 +80,22 @@
           eventCbs.forEach((cb) => cb({ from: msg.from, event: msg.event }));
         }
       };
-      s.onclose = () => {
-        if (sock !== s) return;
-        sock = null;
-        stopPing();
-        if (!params) return;
-        state = { status: "connecting", room: params.room, members: [], selfId: null, buffering: null };
-        emit();
-        const delay = Math.min(BASE_MS * 2 ** attempt, MAX_MS);
-        attempt++;
-        clearRetry();
-        retryTimer = setTimer(() => { retryTimer = null; if (params) open(); }, delay);
-      };
+      s.onclose = () => lost(s);
       s.onerror = () => {};
+    }
+
+    function lost(s) {
+      if (sock !== s) return;
+      sock = null;
+      stopPing();
+      if (!params) return;
+      state = { status: "connecting", room: params.room, members: [], selfId: null, buffering: null };
+      emit();
+      const base = Math.min(BASE_MS * 2 ** attempt, MAX_MS);
+      const delay = Math.round(base * (1 - JITTER + 2 * JITTER * random()));
+      attempt++;
+      clearRetry();
+      retryTimer = setTimer(() => { retryTimer = null; if (params) open(); }, delay);
     }
 
     function teardown() {

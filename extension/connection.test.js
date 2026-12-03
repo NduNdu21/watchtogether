@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createConnection } = require("./connection.js");
 
-function harness() {
+function harness(opts = {}) {
   const sockets = [];
   const timers = [];
   let nextId = 1;
@@ -20,7 +20,7 @@ function harness() {
   const clearTimer = (id) => { const t = timers.find((x) => x.id === id); if (t) t.live = false; };
   const live = () => timers.filter((t) => t.live);
   const fire = (ms) => { const t = live().find((x) => x.ms === ms); assert.ok(t, "no live timer " + ms); t.live = false; t.fn(); };
-  const conn = createConnection({ makeSocket, setTimer, clearTimer });
+  const conn = createConnection({ makeSocket, setTimer, clearTimer, random: () => 0.5, ...opts });
   const statuses = [];
   const events = [];
   conn.onStatus((s) => statuses.push(s));
@@ -171,4 +171,47 @@ test("resume is a no-op after a join in the window, and when already connected (
   assert.equal(h.conn.resume(h.conn.getEpoch(), "ws://x", "r", "A"), false);
   assert.equal(h.sockets.length, 1);
   assert.ok(!h.sockets[0].closed);
+});
+
+test("#4 no reply within 10000ms of a ping: socket torn down and reconnect scheduled", () => {
+  const h = harness();
+  h.conn.connect("ws://x", "r", "A");
+  h.sockets[0].open();
+  h.sockets[0].recv({ type: "members", members: [{ id: "a", name: "A" }] });
+  h.fire(20000); // ping
+  h.fire(10000); // no pong
+  assert.ok(h.sockets[0].closed);
+  assert.equal(last(h.statuses).status, "connecting");
+  h.fire(1000);
+  assert.equal(h.sockets.length, 2);
+  h.sockets[1].open();
+  assert.deepEqual(h.sockets[1].sent[0], { type: "join", room: "r", name: "A" });
+  // the late close of the dead socket changes nothing
+  const n = h.statuses.length;
+  h.sockets[0].onclose && h.sockets[0].onclose();
+  assert.equal(h.statuses.length, n);
+});
+
+test("#4 any message after a ping cancels the dead-socket timer", () => {
+  const h = harness();
+  h.conn.connect("ws://x", "r", "A");
+  h.sockets[0].open();
+  h.fire(20000);
+  h.sockets[0].recv({ type: "pong" });
+  assert.equal(h.live().filter((t) => t.ms === 10000).length, 0);
+  assert.ok(!h.sockets[0].closed);
+  h.fire(20000); // next ping still scheduled
+  assert.equal(h.sockets[0].sent.filter((m) => m.type === "ping").length, 2);
+});
+
+test("#10 reconnect backoff has +-20% jitter from the injected random", () => {
+  const lo = harness({ random: () => 0 });
+  lo.conn.connect("ws://x", "r", "A");
+  lo.sockets[0].drop();
+  lo.fire(800);
+  const hi = harness({ random: () => 1 });
+  hi.conn.connect("ws://x", "r", "A");
+  hi.sockets[0].drop();
+  hi.fire(1200);
+  for (const ms of [2400, 4800, 9600, 12000, 12000]) { last(hi.sockets).drop(); hi.fire(ms); }
 });
