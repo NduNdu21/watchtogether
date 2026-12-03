@@ -25,6 +25,11 @@
     let localBuffering = false;
     let duration = null; // rounded seconds, null while unknown
     let lastUserActionAt = -Infinity;
+    // Causality for tie-breaks: our user actions carry `seq`; `ack` is the last peer seq we had
+    // applied. Seeded from the clock so a recreated controller keeps counting upwards.
+    let seq = Math.floor(now());
+    let mySeq = null; // seq of our latest user action
+    let remoteSeq = null; // latest user-action seq received from the peer
     let warnedDifferent = false;
     let expected = [];
 
@@ -65,15 +70,23 @@
       );
     }
 
-    // Both pressed something at (nearly) the same time: the lower id keeps its action.
-    function weWinTie(fromId) {
+    // Both pressed something at (nearly) the same time, each before seeing the other's action:
+    // the lower id keeps its action. A peer that had already seen ours (ack) is just reacting.
+    function weWinTie(event, fromId) {
+      const sawOurs = Number.isFinite(event.ack) && mySeq !== null && event.ack >= mySeq;
       return (
         selfId !== null &&
         fromId !== undefined &&
         fromId !== null &&
         String(selfId) < String(fromId) &&
-        now() - lastUserActionAt <= simultaneousMs
+        now() - lastUserActionAt <= simultaneousMs &&
+        !sawOurs
       );
+    }
+    function userAction(ev) {
+      const out = withDuration({ ...ev, seq: mySeq });
+      if (remoteSeq !== null) out.ack = remoteSeq;
+      return out;
     }
 
     const controller = {
@@ -104,17 +117,18 @@
         leaderViaReply = false;
         synced = true;
         lastUserActionAt = now();
+        mySeq = ++seq;
         localTime = time;
         if (kind === "play") {
           intendedPaused = false;
-          return withDuration({ kind: "play", time });
+          return userAction({ kind: "play", time });
         }
         if (kind === "pause") {
           intendedPaused = true;
-          return withDuration({ kind: "pause", time });
+          return userAction({ kind: "pause", time });
         }
         intendedPaused = !!p;
-        return withDuration({ kind: "seek", time, paused: !!p });
+        return userAction({ kind: "seek", time, paused: !!p });
       },
 
       onRemote(event, fromName, fromId) {
@@ -130,7 +144,10 @@
           }
           if (timed) warnedDifferent = false;
         }
-        if ((event.kind === "play" || event.kind === "pause" || event.kind === "seek") && weWinTie(fromId)) {
+        const isAction = event.kind === "play" || event.kind === "pause" || event.kind === "seek";
+        const wins = isAction && weWinTie(event, fromId);
+        if (isAction && Number.isFinite(event.seq)) remoteSeq = event.seq;
+        if (wins) {
           // Keep our action and leadership; make sure the peer ends up on our state.
           return [{ type: "reply", event: roomState(intendedPaused) }];
         }

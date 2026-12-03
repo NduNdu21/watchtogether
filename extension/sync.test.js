@@ -2,6 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createSync, formatTime } = require("./sync.js");
 
+// onLocal user actions also carry causality fields (seq/ack); most tests don't care about them.
+const bare = (e) => { if (!e) return e; const { seq, ack, ...rest } = e; return rest; };
+
 function make() {
   const clock = { t: 1000 };
   const c = createSync({ now: () => clock.t });
@@ -15,7 +18,7 @@ test("formatTime", () => {
 
 test("local pause is broadcast and makes us leader", () => {
   const { c } = make();
-  assert.deepEqual(c.onLocal("pause", { time: 10 }), { kind: "pause", time: 10 });
+  assert.deepEqual(bare(c.onLocal("pause", { time: 10 })), { kind: "pause", time: 10 });
   assert.equal(c.isLeader, true);
 });
 
@@ -57,7 +60,7 @@ test("remote seek applies, toasts, echo suppressed", () => {
 
 test("simultaneous pause converges without further events", () => {
   const { c } = make();
-  assert.deepEqual(c.onLocal("pause", { time: 10 }), { kind: "pause", time: 10 });
+  assert.deepEqual(bare(c.onLocal("pause", { time: 10 })), { kind: "pause", time: 10 });
   c.setPaused(true);
   const a = c.onRemote({ kind: "pause", time: 10.3 }, "Sam");
   assert.deepEqual(a, [
@@ -306,10 +309,10 @@ test("#5 remote action outside the simultaneity window is applied normally even 
 
 test("#3 events carry rounded local duration when known", () => {
   const { c } = make();
-  assert.deepEqual(c.onLocal("pause", { time: 1 }), { kind: "pause", time: 1 });
+  assert.deepEqual(bare(c.onLocal("pause", { time: 1 })), { kind: "pause", time: 1 });
   c.setDuration(5400.4);
-  assert.deepEqual(c.onLocal("play", { time: 1 }), { kind: "play", time: 1, duration: 5400 });
-  assert.deepEqual(c.onLocal("seek", { time: 2, paused: false }), { kind: "seek", time: 2, paused: false, duration: 5400 });
+  assert.deepEqual(bare(c.onLocal("play", { time: 1 })), { kind: "play", time: 1, duration: 5400 });
+  assert.deepEqual(bare(c.onLocal("seek", { time: 2, paused: false })), { kind: "seek", time: 2, paused: false, duration: 5400 });
   assert.deepEqual(c.heartbeat({ time: 3, paused: false }), { kind: "state", time: 3, paused: false, duration: 5400 });
   assert.deepEqual(c.onRemote({ kind: "request-state" }, "Sam")[0].event.duration, 5400);
 });
@@ -364,4 +367,32 @@ test("#11 events with non-finite times are ignored", () => {
     assert.deepEqual(c.onRemote(ev, "Sam"), [], JSON.stringify(ev));
   }
   assert.equal(c.isLeader, false);
+});
+
+test("#5 a quick reaction to our action (peer had seen it) is applied, not treated as a conflict", () => {
+  const lo = makeWith({ selfId: "a" });
+  const hi = makeWith({ selfId: "b" });
+  hi.c.setPaused(true); lo.c.setPaused(true);
+  const playEv = lo.c.onLocal("play", { time: 10 });
+  lo.c.setPaused(false);
+  hi.c.onRemote(playEv, "Lo", "a"); // hi applies lo's play
+  hi.c.onLocal("play", { time: 10 }); // its echo
+  hi.c.setPaused(false);
+  hi.clock.t += 100;
+  const pauseEv = hi.c.onLocal("pause", { time: 10.1 }); // user reacts 100 ms later
+  lo.clock.t += 200;
+  const a = lo.c.onRemote(pauseEv, "Hi", "b");
+  assert.equal(a[0].type, "pause");
+  assert.equal(lo.c.isLeader, false);
+});
+
+test("#5 user actions carry an increasing seq and ack the last peer action seen", () => {
+  const { c } = make();
+  const a = c.onLocal("pause", { time: 1 });
+  const b = c.onLocal("play", { time: 1 });
+  assert.ok(b.seq > a.seq);
+  assert.equal(a.ack, undefined);
+  c.onRemote({ kind: "pause", time: 2, seq: 77 }, "Sam", "z");
+  c.setPaused(true);
+  assert.equal(c.onLocal("play", { time: 2 }).ack, 77);
 });
