@@ -29,7 +29,10 @@
         "video-finder.js",
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "css": [
+        "overlay.css"
+      ]
     }
   ],
   "icons": {

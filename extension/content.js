@@ -1,1 +1,214 @@
-// Task 5 writes the real content script.
+(function () {
+  if (!WTFinder.isCinejoyContext()) return;
+
+  const HEARTBEAT_MS = 3000;
+  const TOAST_MS = 2000;
+  const FADE_MS = 3000;
+
+  const sync = WTSync.createSync({});
+  let video = null;
+  let detach = null;
+  let heartbeatTimer = null;
+  let st = { status: "idle", members: [], selfId: null, buffering: null };
+  let joinRequested = false;
+  let bufferingSent = false;
+  let ignoreSeeked = 0;
+
+  // ---------- messaging ----------
+  function toBg(msg) {
+    try {
+      const p = chrome.runtime.sendMessage({ to: "bg", ...msg }, (res) => {
+        void chrome.runtime.lastError;
+        if (msg.type === "hello" && res && res.type === "status") handleStatus(res);
+      });
+      if (p && p.catch) p.catch(() => {});
+    } catch {
+      // extension context invalidated (reloaded); nothing to do
+    }
+  }
+  const sendEvent = (event) => event && toBg({ type: "event", event });
+
+  // ---------- overlay ----------
+  let root, pill, pillText, toastEl, toastTimer, fadeTimer;
+
+  function buildOverlay() {
+    root = document.createElement("div");
+    root.className = "wt-root";
+    pill = document.createElement("div");
+    pill.className = "wt-pill";
+    pill.hidden = true;
+    const dot = document.createElement("span");
+    dot.className = "wt-dot";
+    pillText = document.createElement("span");
+    pillText.className = "wt-pill-text";
+    pill.append(dot, pillText);
+    toastEl = document.createElement("div");
+    toastEl.className = "wt-toast";
+    toastEl.hidden = true;
+    root.append(pill, toastEl);
+    mount();
+  }
+
+  function mount() {
+    const host = document.fullscreenElement || document.body || document.documentElement;
+    if (host && root.parentNode !== host) host.appendChild(root);
+  }
+
+  function showToast(text) {
+    if (!root) return;
+    toastEl.textContent = text;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, TOAST_MS);
+  }
+
+  function wakePill() {
+    if (!pill) return;
+    pill.classList.remove("wt-faded");
+    clearTimeout(fadeTimer);
+    if (document.fullscreenElement) {
+      fadeTimer = setTimeout(() => pill.classList.add("wt-faded"), FADE_MS);
+    }
+  }
+
+  function renderPill() {
+    if (!pill) return;
+    if (st.status !== "connected") {
+      pill.hidden = true;
+      return;
+    }
+    const others = st.members.filter((m) => m.id !== st.selfId).map((m) => m.name);
+    const buffering = !!st.buffering || bufferingSent;
+    pill.hidden = false;
+    pill.classList.toggle("wt-buffering", buffering);
+    pillText.textContent = others.length ? `Synced with ${others.join(", ")}` : "In room, waiting for a friend";
+    wakePill();
+  }
+
+  document.addEventListener("fullscreenchange", () => {
+    if (!root) return;
+    mount();
+    wakePill();
+  });
+  document.addEventListener("mousemove", wakePill, true);
+
+  // ---------- video ----------
+  const snap = () => ({ time: video.currentTime, paused: video.paused });
+
+  function applyActions(actions) {
+    for (const a of actions) {
+      if (a.type === "toast") showToast(a.text);
+      else if (a.type === "reply") sendEvent(a.event);
+      else if (a.type === "seek") {
+        video.currentTime = a.time;
+      } else if (a.type === "play" || a.type === "pause") {
+        // Keep the echo time within sync's tolerance without producing an unexpected seek event.
+        if (Math.abs(video.currentTime - a.time) >= 0.5) {
+          ignoreSeeked++;
+          video.currentTime = a.time;
+        }
+        if (a.type === "play") {
+          const p = video.play();
+          if (p && p.catch) p.catch(() => {});
+        } else {
+          video.pause();
+        }
+      }
+    }
+  }
+
+  function attach(v) {
+    if (detach) detach();
+    video = v;
+    if (!v) return;
+    bufferingSent = false;
+    const local = (kind) => sendEvent(sync.onLocal(kind, snap()));
+    const on = {
+      timeupdate: () => { sync.setLocalTime(v.currentTime); sync.setPaused(v.paused); },
+      play: () => { sync.setPaused(false); sync.setLocalTime(v.currentTime); local("play"); },
+      pause: () => {
+        sync.setPaused(true);
+        sync.setLocalTime(v.currentTime);
+        if (v.seeking || v.ended) return;
+        local("pause");
+      },
+      seeked: () => {
+        sync.setLocalTime(v.currentTime);
+        if (ignoreSeeked > 0) { ignoreSeeked--; return; }
+        local("seek");
+      },
+      waiting: () => {
+        if (bufferingSent || v.seeking) return;
+        bufferingSent = true;
+        local("buffering");
+        renderPill();
+      },
+      ready: () => {
+        if (!bufferingSent) return;
+        bufferingSent = false;
+        local("ready");
+        renderPill();
+      },
+    };
+    v.addEventListener("timeupdate", on.timeupdate);
+    v.addEventListener("play", on.play);
+    v.addEventListener("pause", on.pause);
+    v.addEventListener("seeked", on.seeked);
+    v.addEventListener("waiting", on.waiting);
+    v.addEventListener("playing", on.ready);
+    v.addEventListener("canplay", on.ready);
+    sync.setLocalTime(v.currentTime);
+    sync.setPaused(v.paused);
+    heartbeatTimer = setInterval(() => {
+      sendEvent(sync.heartbeat(snap()));
+    }, HEARTBEAT_MS);
+    detach = () => {
+      v.removeEventListener("timeupdate", on.timeupdate);
+      v.removeEventListener("play", on.play);
+      v.removeEventListener("pause", on.pause);
+      v.removeEventListener("seeked", on.seeked);
+      v.removeEventListener("waiting", on.waiting);
+      v.removeEventListener("playing", on.ready);
+      v.removeEventListener("canplay", on.ready);
+      clearInterval(heartbeatTimer);
+      detach = null;
+    };
+  }
+
+  // ---------- bg messages ----------
+  function handleStatus(msg) {
+    st = {
+      status: msg.status,
+      members: msg.members || [],
+      selfId: msg.selfId,
+      buffering: msg.buffering || null,
+    };
+    if (st.status === "connected") {
+      if (!joinRequested) {
+        joinRequested = true;
+        sendEvent(sync.joinRequest());
+      }
+    } else {
+      joinRequested = false;
+    }
+    renderPill();
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (!video || !msg) return;
+    if (msg.type === "status") handleStatus(msg);
+    else if (msg.type === "event" && msg.event) {
+      sync.setLocalTime(video.currentTime);
+      sync.setPaused(video.paused);
+      applyActions(sync.onRemote(msg.event, (msg.from && msg.from.name) || "Someone"));
+    }
+  });
+
+  WTFinder.watch(document, (v) => {
+    attach(v);
+    if (v) {
+      if (!root) buildOverlay();
+      toBg({ type: "hello" });
+    }
+  });
+})();
