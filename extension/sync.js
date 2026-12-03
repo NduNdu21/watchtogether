@@ -7,13 +7,25 @@
     return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
   }
 
-  function createSync({ now = Date.now, driftThreshold = 2, echoWindowMs = 800 } = {}) {
+  function createSync({
+    now = Date.now,
+    driftThreshold = 2,
+    echoWindowMs = 800,
+    selfId = null, // our server-assigned id; breaks ties between simultaneous actions
+    simultaneousMs = 1000, // a remote action this close to our own counts as simultaneous
+    durationTolerance = 5, // seconds; larger differences mean a different video
+  } = {}) {
     let localTime = 0;
     let paused = false;
     let intendedPaused = false;
     let isLeader = false;
+    let leaderViaReply = false; // leader only because we answered request-state
     let synced = false;
     let remoteBuffering = false;
+    let localBuffering = false;
+    let duration = null; // rounded seconds, null while unknown
+    let lastUserActionAt = -Infinity;
+    let warnedDifferent = false;
     let expected = [];
 
     function prune() {
@@ -36,6 +48,33 @@
     }
 
     const toast = (text) => ({ type: "toast", text });
+    const withDuration = (ev) => (duration === null ? ev : { ...ev, duration });
+    const roomState = (p) => withDuration({ kind: "state", time: localTime, paused: p });
+
+    function follow() {
+      isLeader = false;
+      leaderViaReply = false;
+      synced = true;
+    }
+
+    function differentVideo(event) {
+      return (
+        duration !== null &&
+        Number.isFinite(event.duration) &&
+        Math.abs(event.duration - duration) > durationTolerance
+      );
+    }
+
+    // Both pressed something at (nearly) the same time: the lower id keeps its action.
+    function weWinTie(fromId) {
+      return (
+        selfId !== null &&
+        fromId !== undefined &&
+        fromId !== null &&
+        String(selfId) < String(fromId) &&
+        now() - lastUserActionAt <= simultaneousMs
+      );
+    }
 
     const controller = {
       get isLeader() {
@@ -47,30 +86,57 @@
       setPaused(p) {
         paused = !!p;
       },
+      setDuration(d) {
+        duration = Number.isFinite(d) && d > 0 ? Math.round(d) : null;
+      },
 
       onLocal(kind, { time, paused: p } = {}) {
-        if (kind === "buffering" || kind === "ready") return { kind };
+        if (kind === "buffering") {
+          localBuffering = true;
+          return withDuration({ kind });
+        }
+        if (kind === "ready") {
+          localBuffering = false;
+          return withDuration({ kind });
+        }
         if (consumeEcho(kind, time)) return null;
         isLeader = true;
+        leaderViaReply = false;
         synced = true;
+        lastUserActionAt = now();
         localTime = time;
         if (kind === "play") {
           intendedPaused = false;
-          return { kind: "play", time };
+          return withDuration({ kind: "play", time });
         }
         if (kind === "pause") {
           intendedPaused = true;
-          return { kind: "pause", time };
+          return withDuration({ kind: "pause", time });
         }
         intendedPaused = !!p;
-        return { kind: "seek", time, paused: !!p };
+        return withDuration({ kind: "seek", time, paused: !!p });
       },
 
-      onRemote(event, fromName) {
+      onRemote(event, fromName, fromId) {
+        if (!event) return [];
+        const timed = event.kind === "play" || event.kind === "pause" || event.kind === "seek" || event.kind === "state";
+        if (timed && !Number.isFinite(event.time)) return [];
+        if (timed || event.kind === "buffering") {
+          if (differentVideo(event)) {
+            if (event.kind === "buffering") return [];
+            if (event.kind === "state" && warnedDifferent) return [];
+            warnedDifferent = true;
+            return [toast(`${fromName} is on a different video`)];
+          }
+          if (timed) warnedDifferent = false;
+        }
+        if ((event.kind === "play" || event.kind === "pause" || event.kind === "seek") && weWinTie(fromId)) {
+          // Keep our action and leadership; make sure the peer ends up on our state.
+          return [{ type: "reply", event: roomState(intendedPaused) }];
+        }
         switch (event.kind) {
           case "play": {
-            isLeader = false;
-            synced = true;
+            follow();
             intendedPaused = false;
             const actions = [];
             if (paused) actions.push(act("play", event.time));
@@ -81,8 +147,7 @@
             return actions;
           }
           case "pause": {
-            isLeader = false;
-            synced = true;
+            follow();
             intendedPaused = true;
             return [
               act(paused ? "seek" : "pause", event.time),
@@ -90,8 +155,7 @@
             ];
           }
           case "seek": {
-            isLeader = false;
-            synced = true;
+            follow();
             intendedPaused = !!event.paused;
             return [
               act("seek", event.time),
@@ -99,22 +163,41 @@
             ];
           }
           case "state": {
-            if (isLeader) return [];
+            if (isLeader) {
+              // Both of us answered each other's request-state: the higher id yields.
+              const yieldToPeer =
+                leaderViaReply && selfId !== null && fromId != null && String(selfId) > String(fromId);
+              if (!yieldToPeer) return [];
+              isLeader = false;
+              leaderViaReply = false;
+            }
             const actions = [];
             if (Math.abs(localTime - event.time) >= driftThreshold) {
               actions.push(act("seek", event.time));
             }
-            if (!synced || paused !== event.paused) {
+            // While we hold for a buffering peer, only its `ready` may resume us.
+            if (!remoteBuffering && (!synced || paused !== event.paused)) {
               actions.push(act(event.paused ? "pause" : "play", event.time));
             }
             synced = true;
             intendedPaused = !!event.paused;
             return actions;
           }
-          case "request-state":
-            return [
-              { type: "reply", event: { kind: "state", time: localTime, paused } },
-            ];
+          case "request-state": {
+            // The asker just (re)connected, so any buffering we were waiting on is over.
+            const wasHolding = remoteBuffering;
+            remoteBuffering = false;
+            if (!isLeader) {
+              isLeader = true;
+              leaderViaReply = true;
+            }
+            synced = true;
+            const reported = wasHolding ? intendedPaused : paused;
+            if (!wasHolding) intendedPaused = paused;
+            const actions = [{ type: "reply", event: roomState(reported) }];
+            if (wasHolding && !intendedPaused) actions.push(act("play", localTime));
+            return actions;
+          }
           case "buffering": {
             remoteBuffering = true;
             const actions = [];
@@ -133,9 +216,9 @@
       },
 
       heartbeat({ time, paused: p }) {
-        if (!isLeader) return null;
+        if (!isLeader || localBuffering) return null;
         // While the peer buffers we pause ourselves; don't advertise that as the room state.
-        return { kind: "state", time, paused: remoteBuffering ? intendedPaused : !!p };
+        return withDuration({ kind: "state", time, paused: remoteBuffering ? intendedPaused : !!p });
       },
 
       joinRequest() {
