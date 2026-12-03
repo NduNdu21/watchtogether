@@ -165,3 +165,20 @@ test("local buffering/ready do not change leader", () => {
   c.onLocal("buffering", { time: 1, paused: true });
   assert.equal(c.isLeader, true);
 });
+
+test("heartbeat while peer is buffering reports intended state, not the buffering pause", () => {
+  const { c } = make();
+  c.setPaused(false);
+  c.setLocalTime(42);
+  c.onLocal("play", { time: 42 });
+  c.onRemote({ kind: "buffering" }, "Sam");
+  c.setPaused(true); // we paused ourselves while waiting
+  assert.deepEqual(c.heartbeat({ time: 42, paused: true }), {
+    kind: "state", time: 42, paused: false,
+  });
+  c.onRemote({ kind: "ready" }, "Sam");
+  c.setPaused(false);
+  assert.deepEqual(c.heartbeat({ time: 43, paused: false }), {
+    kind: "state", time: 43, paused: false,
+  });
+});

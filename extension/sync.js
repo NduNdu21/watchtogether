@@ -133,7 +133,9 @@
       },
 
       heartbeat({ time, paused: p }) {
-        return isLeader ? { kind: "state", time, paused: !!p } : null;
+        if (!isLeader) return null;
+        // While the peer buffers we pause ourselves; don't advertise that as the room state.
+        return { kind: "state", time, paused: remoteBuffering ? intendedPaused : !!p };
       },
 
       joinRequest() {
