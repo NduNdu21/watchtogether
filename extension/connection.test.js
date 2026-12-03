@@ -146,3 +146,29 @@ test("status resets members/buffering when reconnecting", () => {
   assert.deepEqual(s.members, []);
   assert.equal(s.room, "r");
 });
+
+test("resume connects when nothing happened since the epoch was read", () => {
+  const h = harness();
+  const e = h.conn.getEpoch();
+  assert.equal(h.conn.resume(e, "ws://x", "r", "A"), true);
+  assert.equal(h.sockets.length, 1);
+});
+
+test("resume is a no-op after a leave in the window (race)", () => {
+  const h = harness();
+  const e = h.conn.getEpoch();
+  h.conn.leave();
+  assert.equal(h.conn.resume(e, "ws://x", "r", "A"), false);
+  assert.equal(h.sockets.length, 0);
+});
+
+test("resume is a no-op after a join in the window, and when already connected (no leave/reconnect churn)", () => {
+  const h = harness();
+  const e = h.conn.getEpoch();
+  h.conn.connect("ws://x", "r", "A");
+  h.sockets[0].open();
+  assert.equal(h.conn.resume(e, "ws://x", "r", "A"), false);
+  assert.equal(h.conn.resume(h.conn.getEpoch(), "ws://x", "r", "A"), false);
+  assert.equal(h.sockets.length, 1);
+  assert.ok(!h.sockets[0].closed);
+});

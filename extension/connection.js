@@ -12,6 +12,7 @@
     let retryTimer = null;
     let pingTimer = null;
     let state = idleState();
+    let epoch = 0; // bumped by every explicit connect()/leave()
 
     function idleState() {
       return { status: "idle", room: null, members: [], selfId: null, buffering: null };
@@ -91,7 +92,15 @@
     }
 
     return {
+      getEpoch() { return epoch; },
+      // Connect only if nothing (join/leave/another resume) happened since `since` was read.
+      resume(since, url, room, name) {
+        if (since !== epoch || params) return false;
+        this.connect(url, room, name);
+        return true;
+      },
       connect(url, room, name) {
+        epoch++;
         teardown();
         params = { url, room, name };
         attempt = 0;
@@ -100,6 +109,7 @@
         open();
       },
       leave() {
+        epoch++;
         params = null;
         teardown();
         state = idleState();

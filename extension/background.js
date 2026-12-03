@@ -41,13 +41,12 @@ conn.onEvent(async ({ from, event }) => {
 });
 
 async function resume() {
+  const since = conn.getEpoch();
   const s = await chrome.storage.local.get(["name", "room", "serverUrl", "joined"]);
-  if (s.joined && s.room && s.name) conn.connect(s.serverUrl || DEFAULT_URL, s.room, s.name);
+  if (s.joined && s.room && s.name) conn.resume(since, s.serverUrl || DEFAULT_URL, s.room, s.name);
 }
 
-chrome.runtime.onStartup.addListener(resume);
-chrome.runtime.onInstalled.addListener(resume);
-// Also runs whenever the worker is woken up again.
+// Single resume per worker start (covers browser startup, install and wake-ups).
 resume();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
