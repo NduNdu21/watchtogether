@@ -4,9 +4,9 @@ const http = require('node:http');
 const WebSocket = require('ws');
 const { createServer } = require('./server');
 
-function connect(port) {
+function connect(port, opts) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`, opts);
     ws.inbox = [];
     ws.waiters = [];
     ws.on('message', (d) => {
@@ -38,8 +38,8 @@ const quiet = (ws, ms = 150) => ws.next(ms).then(
   () => {}
 );
 
-async function withServer(fn) {
-  const srv = await createServer({ port: 0 });
+async function withServer(fn, opts = {}) {
+  const srv = await createServer({ port: 0, ...opts });
   const clients = [];
   const track = (ws) => { clients.push(ws); return ws; };
   try { await fn(srv, track); } finally {
@@ -142,4 +142,37 @@ test('malformed JSON is ignored', () => withServer(async (srv, track) => {
   a.send_('{not json');
   a.send_({ type: 'ping' });
   assert.deepStrictEqual(await a.next(), { type: 'pong' });
+}));
+
+test('#4 a client that stops answering pings is terminated and leaves the room', () => withServer(async (srv, track) => {
+  const a = track(await join(srv.port, 'r', 'A'));
+  await a.next();
+  const dead = track(await connect(srv.port, { autoPong: false }));
+  dead.send_({ type: 'join', room: 'r', name: 'Dead' });
+  await dead.next(); await dead.next(); // welcome, members
+  assert.strictEqual((await a.next()).members.length, 2);
+  const closed = new Promise((r) => dead.once('close', r));
+  const m = await a.next(2000);
+  assert.deepStrictEqual(m.members.map((x) => x.name), ['A']);
+  await closed;
+  assert.strictEqual(a.readyState, WebSocket.OPEN, 'responsive client kept');
+}, { heartbeatMs: 100 }));
+
+test('#11 name capped at 40 chars, room at 64', () => withServer(async (srv, track) => {
+  const a = track(await connect(srv.port));
+  a.send_({ type: 'join', room: 'r'.repeat(100), name: 'n'.repeat(100) });
+  await a.next();
+  const m = await a.next();
+  assert.strictEqual(m.members[0].name.length, 40);
+  const b = track(await join(srv.port, 'r'.repeat(64), 'B'));
+  await b.next();
+  assert.strictEqual((await a.next()).members.length, 2, 'truncated room code is the same room');
+}));
+
+test('#11 oversized messages close the socket', () => withServer(async (srv, track) => {
+  const a = track(await connect(srv.port));
+  const closed = new Promise((r) => a.once('close', (code) => r(code)));
+  a.send_({ type: 'event', event: { pad: 'x'.repeat(5000) } });
+  const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r('still open'), 1000))]);
+  assert.strictEqual(code, 1009);
 }));

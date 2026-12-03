@@ -2,7 +2,11 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
 
-function createServer({ port }) {
+const MAX_PAYLOAD = 4096; // bytes; real messages are well under 1 KB
+const MAX_NAME = 40;
+const MAX_ROOM = 64;
+
+function createServer({ port, heartbeatMs = 30000 }) {
   const rooms = new Map(); // room -> Set<ws>
   const httpServer = http.createServer((req, res) => {
     if (req.url === '/' && req.method === 'GET') {
@@ -13,7 +17,17 @@ function createServer({ port }) {
       res.end();
     }
   });
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: MAX_PAYLOAD });
+
+  // Drop sockets that stop answering protocol pings (dead links never send a close).
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) { ws.terminate(); continue; }
+      ws.isAlive = false;
+      try { ws.ping(); } catch {}
+    }
+  }, heartbeatMs);
+  heartbeat.unref();
 
   const send = (ws, msg) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
@@ -39,20 +53,24 @@ function createServer({ port }) {
 
   wss.on('connection', (ws) => {
     ws.id = crypto.randomUUID();
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
     ws.on('message', (data) => {
+      ws.isAlive = true;
       let msg;
       try { msg = JSON.parse(data.toString()); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
         case 'join': {
           if (typeof msg.room !== 'string' || !msg.room) return;
+          const room = msg.room.slice(0, MAX_ROOM);
           leaveRoom(ws);
-          ws.name = typeof msg.name === 'string' ? msg.name : '';
-          ws.room = msg.room;
-          if (!rooms.has(msg.room)) rooms.set(msg.room, new Set());
-          rooms.get(msg.room).add(ws);
+          ws.name = typeof msg.name === 'string' ? msg.name.slice(0, MAX_NAME) : '';
+          ws.room = room;
+          if (!rooms.has(room)) rooms.set(room, new Set());
+          rooms.get(room).add(ws);
           send(ws, { type: 'welcome', id: ws.id });
-          broadcastMembers(msg.room);
+          broadcastMembers(room);
           break;
         }
         case 'leave':
@@ -81,6 +99,7 @@ function createServer({ port }) {
         port: httpServer.address().port,
         roomCount: () => rooms.size,
         close: () => new Promise((res) => {
+          clearInterval(heartbeat);
           for (const c of wss.clients) c.terminate();
           wss.close(() => httpServer.close(() => res()));
         }),
