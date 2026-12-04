@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>WatchTogether</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="wt-popup">
+    <h4><span class="wt-logo"></span>WatchTogether</h4>
+
+    <label class="wt-site" id="site-row" hidden>
+      <span class="wt-site-text">
+        <span>Sync on this site</span>
+        <span class="wt-site-host" id="site-host"></span>
+        <span class="wt-site-note" id="site-note"></span>
+      </span>
+      <input type="checkbox" id="site-toggle">
+    </label>
+
+    <form id="join-view" hidden>
+      <div class="wt-label">Your name</div>
+      <input class="wt-input" id="name" autocomplete="off" required>
+      <div class="wt-label">Room code</div>
+      <input class="wt-input" id="room" autocomplete="off" required>
+      <button class="wt-btn" type="submit">Join room</button>
+      <div class="wt-small">Use the same code on both laptops.</div>
+      <details class="wt-adv">
+        <summary>Advanced</summary>
+        <div class="wt-label">Server URL</div>
+        <input class="wt-input" id="serverUrl" autocomplete="off">
+      </details>
+    </form>
+
+    <div id="room-view" hidden>
+      <div class="wt-status"><span class="dot" id="status-dot"></span><span id="status-text"></span></div>
+      <div class="wt-people" id="people"></div>
+      <button class="wt-btn ghost" id="leave" type="button">Leave room</button>
+    </div>
+  </div>
+  <script src="config.js"></script>
+  <script src="video-finder.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
