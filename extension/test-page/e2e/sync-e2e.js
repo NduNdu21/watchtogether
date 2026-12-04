@@ -50,8 +50,10 @@ async function profile(tag, url = `${PAGES}/index.html`) {
   });
   return { ctx, popup, page };
 }
+// The default server is the deployed Render relay; tests use the local one they start.
+const useLocalRelay = (popup) => popup.evaluate(() => { document.getElementById("serverUrl").value = "ws://localhost:8787"; });
 async function join(p, name, room = "movienight") {
-  await p.popup.fill("#name", name); await p.popup.fill("#room", room); await p.popup.click("text=Join room");
+  await p.popup.fill("#name", name); await p.popup.fill("#room", room); await useLocalRelay(p.popup); await p.popup.click("text=Join room");
   await p.popup.locator("#room-view").waitFor();
 }
 const st = (p) => p.page.evaluate(() => { const v = document.getElementById("long"); return { t: v.currentTime, paused: v.paused }; });

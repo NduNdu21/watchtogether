@@ -33,7 +33,10 @@ async function waitText(p, re, label) {
   await startServer();
   const A = await profile("a"), B = await profile("b");
   for (const [p, n] of [[A.page, "Ann"], [B.page, "Bob"]]) {
-    await p.fill("#name", n); await p.fill("#room", "movienight"); await p.click("text=Join room");
+    // The default server is the deployed Render relay; use the local one this test starts.
+    await p.fill("#name", n); await p.fill("#room", "movienight");
+    await p.evaluate(() => { document.getElementById("serverUrl").value = "ws://localhost:8787"; });
+    await p.click("text=Join room");
   }
   for (const p of [A.page, B.page]) {
     const t = await waitText(p, /Synced[\s\S]*Ann[\s\S]*Bob|Synced[\s\S]*Bob[\s\S]*Ann/, "2 members");

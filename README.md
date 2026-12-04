@@ -23,7 +23,7 @@ Keep the unzipped folder where it is afterwards. The browser loads the extension
 
 ## The server
 
-The extension talks to a tiny relay server. The address is in the popup under **Advanced**. Once the server is deployed on Render it will look like `wss://<name>.onrender.com`; both of you need the same address. Until then it is `ws://localhost:8787`, which only works when the server runs on your own computer.
+The extension talks to a tiny relay server. The address is in the popup under **Advanced**. It is `wss://watchtogether-bj50.onrender.com` (the free Render server); both of you need the same address. To use a server running on your own computer instead, put `ws://localhost:8787` there.
 
 The free Render server goes to sleep when nobody uses it, so the first connection of the night can take about 30 seconds while it wakes up.
 
