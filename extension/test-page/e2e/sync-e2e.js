@@ -307,6 +307,25 @@ const fire = (type) => document.getElementById("long").dispatchEvent(new Event(t
     return `L seek durations ${JSON.stringify(seekMs)}ms; L min=${minL.toFixed(1)}; K=${k.t.toFixed(1)} L=${l.t.toFixed(1)}`;
   });
 
+  await scenario("sync on this site: 127.0.0.1 off by default, switch on from popup -> syncs without reload", async () => {
+    const url = "http://127.0.0.1:8000/e2e/pages/index.html";
+    const S = await profile("siteA", url), T = await profile("siteB", url);
+    await join(S, "Sia", "room-site"); await join(T, "Tom", "room-site");
+    await sleep(2000);
+    assert((await pill(S)) === null && (await pill(T)) === null, "pill shown before the switch is on");
+    for (const p of [S, T]) {
+      await p.page.bringToFront();
+      await p.popup.reload();
+      await p.popup.locator("#site-host").waitFor();
+      assert((await p.popup.textContent("#site-host")) === "127.0.0.1", "site-host text");
+      await p.popup.click("#site-toggle");
+    }
+    await until(async () => /Synced with/.test((await pill(S)) || "") && /Synced with/.test((await pill(T)) || ""), "pills synced after switch", 8000);
+    await ev(S, pause);
+    await until(async () => (await st(T)).paused, "T paused after S paused", 5000);
+    await S.ctx.close(); await T.ctx.close();
+  });
+
   await scenario("#13 relay down -> amber 'Reconnecting…' pill; back up -> 'Synced with'", async () => {
     await stopRelay();
     await until(async () => /Reconnecting…/.test((await pill(A)) || "") && /amber/.test((await pill(A)) || ""), "reconnecting pill", 5000);

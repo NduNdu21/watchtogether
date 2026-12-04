@@ -9,6 +9,15 @@
   <div class="wt-popup">
     <h4><span class="wt-logo"></span>WatchTogether</h4>
 
+    <label class="wt-site" id="site-row" hidden>
+      <span class="wt-site-text">
+        <span>Sync on this site</span>
+        <span class="wt-site-host" id="site-host"></span>
+        <span class="wt-site-note" id="site-note"></span>
+      </span>
+      <input type="checkbox" id="site-toggle">
+    </label>
+
     <form id="join-view" hidden>
       <div class="wt-label">Your name</div>
       <input class="wt-input" id="name" autocomplete="off" required>
@@ -30,6 +39,7 @@
     </div>
   </div>
   <script src="config.js"></script>
+  <script src="video-finder.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

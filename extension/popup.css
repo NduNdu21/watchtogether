@@ -16,3 +16,9 @@ body { margin: 0; background: #1c1b22; }
 .wt-adv { margin-top: 10px; font-size: 12px; color: #a09cad; }
 .wt-adv summary { cursor: pointer; }
 [hidden] { display: none !important; }
+.wt-site { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #2a2833; border-radius: 8px; padding: 10px; font-size: 13px; margin-bottom: 10px; cursor: pointer; }
+.wt-site[hidden] { display: none; }
+.wt-site-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wt-site-host { font-size: 12px; color: #a09cad; overflow: hidden; text-overflow: ellipsis; }
+.wt-site-note { font-size: 12px; color: #ffb547; }
+.wt-site-note:empty { display: none; }

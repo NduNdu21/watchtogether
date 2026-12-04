@@ -38,6 +38,10 @@ The free Render server goes to sleep when nobody uses it, so the first connectio
 
 Tip: turn on Brave Shields (Brave) or the built-in ad blocker (Vivaldi: Settings → Privacy and Security → Tracker and Ad Blocking). It keeps pop-up ads from getting in the way of the player.
 
+## Other sites
+
+Sync works on cinejoy.pk out of the box. For another site, open the movie there, click the WatchTogether icon and switch on "Sync on this site". Each of you does this in your own browser. If a site misbehaves, switch it off and reload the page.
+
 ## For tinkering
 
 Run the server on your own computer:

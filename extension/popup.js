@@ -35,7 +35,34 @@ function render(s) {
   }
 }
 
+let siteHost = null;
+
+async function readSites() {
+  const { sites } = await chrome.storage.local.get("sites");
+  return Array.isArray(sites) ? sites : [];
+}
+
+async function initSite() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  siteHost = tab && WTFinder.siteForUrl(tab.url);
+  $("site-row").hidden = !siteHost;
+  if (!siteHost) return;
+  $("site-host").textContent = siteHost;
+  const always = WTFinder.ALWAYS_ON(siteHost);
+  $("site-toggle").checked = always || (await readSites()).includes(siteHost);
+  $("site-toggle").disabled = always;
+  $("site-note").textContent = always ? "always on" : "";
+}
+
+$("site-toggle").addEventListener("change", async () => {
+  const on = $("site-toggle").checked;
+  const rest = (await readSites()).filter((h) => h !== siteHost);
+  await chrome.storage.local.set({ sites: on ? [...rest, siteHost] : rest });
+  $("site-note").textContent = on ? "" : "reload the page to stop";
+});
+
 async function init() {
+  initSite();
   const saved = await chrome.storage.local.get(["name", "room", "serverUrl"]);
   $("name").value = saved.name || "";
   $("room").value = saved.room || "";
