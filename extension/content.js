@@ -295,7 +295,8 @@
     }
     const onChanged = (changes, area) => {
       if (area !== "local" || !changes.sites) return;
-      if (!WTFinder.isAllowedContext(location, changes.sites.newValue || [])) return;
+      const next = changes.sites.newValue;
+      if (!WTFinder.isAllowedContext(location, Array.isArray(next) ? next : [])) return;
       chrome.storage.onChanged.removeListener(onChanged);
       boot();
     };
@@ -305,7 +306,8 @@
   try {
     chrome.storage.local.get("sites", (r) => {
       void chrome.runtime.lastError;
-      start((r && r.sites) || []);
+      const stored = r && r.sites;
+      start(Array.isArray(stored) ? stored : []);
     });
   } catch {}
 })();

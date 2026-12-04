@@ -29,7 +29,7 @@ The free Render server goes to sleep when nobody uses it, so the first connectio
 
 ## If something's off
 
-- **No pill at all:** reload the movie page and make sure you're on cinejoy.pk.
+- **No pill at all:** reload the movie page and make sure you're on cinejoy.pk, or on a site you switched on with "Sync on this site" in the popup.
 - **Pill says "In room, waiting for a friend":** the other person hasn't joined yet, or used a different room code.
 - **Amber "Reconnecting…" pill:** the connection dropped; it comes back by itself.
 - **"... is on a different video":** you two have different movies or episodes open, so syncing is paused until you're on the same one.
