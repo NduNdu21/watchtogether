@@ -1,6 +1,8 @@
 (function () {
-  if (!WTFinder.isCinejoyContext()) return;
-
+  let booted = false;
+  function boot() {
+    if (booted) return;
+    booted = true;
   const HEARTBEAT_MS = 3000;
   const TOAST_MS = 2000;
   const FADE_MS = 3000;
@@ -284,4 +286,26 @@
     attach(v);
     if (v) sendHello();
   });
+  }
+
+  function start(sites) {
+    if (WTFinder.isAllowedContext(location, sites)) {
+      boot();
+      return;
+    }
+    const onChanged = (changes, area) => {
+      if (area !== "local" || !changes.sites) return;
+      if (!WTFinder.isAllowedContext(location, changes.sites.newValue || [])) return;
+      chrome.storage.onChanged.removeListener(onChanged);
+      boot();
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+  }
+
+  try {
+    chrome.storage.local.get("sites", (r) => {
+      void chrome.runtime.lastError;
+      start((r && r.sites) || []);
+    });
+  } catch {}
 })();

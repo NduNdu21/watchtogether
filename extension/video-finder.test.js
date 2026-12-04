@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isCinejoyContext, pickVideo, watch } = require("./video-finder.js");
+const { isAllowedContext, hostAllowed, normalizeHost, siteForUrl, ALWAYS_ON, pickVideo, watch } = require("./video-finder.js");
 
 const v = (duration, w = 0, h = 0) => ({ duration, clientWidth: w, clientHeight: h });
 
@@ -26,20 +26,45 @@ test("pickVideo returns null for empty", () => {
   assert.equal(pickVideo([]), null);
 });
 
-test("isCinejoyContext top-frame hostnames", () => {
-  assert.equal(isCinejoyContext({ hostname: "cinejoy.pk" }), true);
-  assert.equal(isCinejoyContext({ hostname: "www.cinejoy.pk" }), true);
-  assert.equal(isCinejoyContext({ hostname: "localhost" }), true);
-  assert.equal(isCinejoyContext({ hostname: "evilcinejoy.pk" }), false);
-  assert.equal(isCinejoyContext({ hostname: "example.com" }), false);
-  assert.equal(isCinejoyContext({ hostname: "cinejoy.pk.evil.com" }), false);
+test("isAllowedContext top-frame hostnames", () => {
+  assert.equal(isAllowedContext({ hostname: "cinejoy.pk" }), true);
+  assert.equal(isAllowedContext({ hostname: "www.cinejoy.pk" }), true);
+  assert.equal(isAllowedContext({ hostname: "localhost" }), true);
+  assert.equal(isAllowedContext({ hostname: "evilcinejoy.pk" }), false);
+  assert.equal(isAllowedContext({ hostname: "example.com" }), false);
+  assert.equal(isAllowedContext({ hostname: "cinejoy.pk.evil.com" }), false);
 });
-test("isCinejoyContext iframe via ancestorOrigins (last = top)", () => {
-  assert.equal(isCinejoyContext({ hostname: "player.example", ancestorOrigins: ["https://cinejoy.pk"] }), true);
-  assert.equal(isCinejoyContext({ hostname: "player.example", ancestorOrigins: ["https://x.com", "https://www.cinejoy.pk"] }), true);
-  assert.equal(isCinejoyContext({ hostname: "player.example", ancestorOrigins: ["https://cinejoy.pk", "https://evil.com"] }), false);
-  assert.equal(isCinejoyContext({ hostname: "player.example", ancestorOrigins: ["https://evilcinejoy.pk"] }), false);
-  assert.equal(isCinejoyContext({ hostname: "player.example", ancestorOrigins: [] }), false);
+test("isAllowedContext iframe via ancestorOrigins (last = top)", () => {
+  assert.equal(isAllowedContext({ hostname: "player.example", ancestorOrigins: ["https://cinejoy.pk"] }), true);
+  assert.equal(isAllowedContext({ hostname: "player.example", ancestorOrigins: ["https://x.com", "https://www.cinejoy.pk"] }), true);
+  assert.equal(isAllowedContext({ hostname: "player.example", ancestorOrigins: ["https://cinejoy.pk", "https://evil.com"] }), false);
+  assert.equal(isAllowedContext({ hostname: "player.example", ancestorOrigins: ["https://evilcinejoy.pk"] }), false);
+  assert.equal(isAllowedContext({ hostname: "player.example", ancestorOrigins: [] }), false);
+});
+test("isAllowedContext honors user sites", () => {
+  const loc = { hostname: "player.cdn", ancestorOrigins: ["https://www.example.to"] };
+  assert.equal(isAllowedContext(loc, ["example.to"]), true);
+  assert.equal(isAllowedContext(loc), false);
+});
+test("hostAllowed with user sites", () => {
+  assert.equal(hostAllowed("www.Example.to", ["example.to"]), true);
+  assert.equal(hostAllowed("cdn.example.to", ["example.to"]), true);
+  assert.equal(hostAllowed("example.to.evil.net", ["example.to"]), false);
+  assert.equal(hostAllowed("badexample.to", ["example.to"]), false);
+  assert.equal(hostAllowed("example.to", []), false);
+});
+test("normalizeHost", () => {
+  assert.equal(normalizeHost("WWW.Site.com"), "site.com");
+});
+test("siteForUrl", () => {
+  assert.equal(siteForUrl("https://www.Site.com/watch/1"), "site.com");
+  assert.equal(siteForUrl("chrome://extensions"), null);
+  assert.equal(siteForUrl("chrome-extension://abc/popup.html"), null);
+  assert.equal(siteForUrl("not a url"), null);
+});
+test("ALWAYS_ON", () => {
+  assert.equal(ALWAYS_ON("www.cinejoy.pk"), true);
+  assert.equal(ALWAYS_ON("site.com"), false);
 });
 test("watch calls onVideo on change and stop() detaches", () => {
   let observerCb, disconnected = false;

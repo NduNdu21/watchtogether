@@ -1,19 +1,42 @@
 (function () {
-  function hostAllowed(hostname) {
-    const h = String(hostname || "").toLowerCase();
+  function normalizeHost(hostname) {
+    return String(hostname || "").toLowerCase().replace(/^www\./, "");
+  }
+
+  function ALWAYS_ON(host) {
+    const h = normalizeHost(host);
     return h === "cinejoy.pk" || h.endsWith(".cinejoy.pk") || h === "localhost";
   }
 
-  function isCinejoyContext(loc = location) {
+  function hostAllowed(hostname, sites = []) {
+    const h = normalizeHost(hostname);
+    if (ALWAYS_ON(h)) return true;
+    return sites.some((s) => {
+      const site = normalizeHost(s);
+      return site !== "" && (h === site || h.endsWith("." + site));
+    });
+  }
+
+  function isAllowedContext(loc = location, sites = []) {
     const ao = loc.ancestorOrigins;
     if (ao && ao.length > 0) {
       try {
-        return hostAllowed(new URL(ao[ao.length - 1]).hostname);
+        return hostAllowed(new URL(ao[ao.length - 1]).hostname, sites);
       } catch {
         return false;
       }
     }
-    return hostAllowed(loc.hostname);
+    return hostAllowed(loc.hostname, sites);
+  }
+
+  function siteForUrl(url) {
+    try {
+      const u = new URL(url);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+      return normalizeHost(u.hostname) || null;
+    } catch {
+      return null;
+    }
   }
 
   function pickVideo(videos) {
@@ -59,7 +82,7 @@
     };
   }
 
-  const api = { isCinejoyContext, pickVideo, watch };
+  const api = { normalizeHost, hostAllowed, isAllowedContext, siteForUrl, ALWAYS_ON, pickVideo, watch };
   globalThis.WTFinder = api;
   if (typeof module !== "undefined") module.exports = api;
 })();
