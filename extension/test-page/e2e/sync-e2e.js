@@ -281,6 +281,30 @@ const fire = (type) => document.getElementById("long").dispatchEvent(new Event(t
     return `J seek durations ${JSON.stringify(seekMs)}ms; I min=${minI.toFixed(1)}; I=${i.t.toFixed(1)} J=${j.t.toFixed(1)}; I toasts=${JSON.stringify(ti)}`;
   });
 
+  // Seen live on cinejoy.pk: the follower's own seek takes seconds on a stream, the leader's
+  // heartbeat lands before `seeked`, and the follower was yanked back to the leader's time.
+  await scenario("#2b follower slow seek (SLOW_SEEK_MS=3000) -> not undone by leader heartbeat; leader follows", async () => {
+    const url = "http://localhost:8002/e2e/pages/index.html";
+    const K = await profile("k", url), L = await profile("l", url);
+    await join(K, "Kim", "room6b");
+    await ev(K, play);
+    await sleep(1500);
+    await join(L, "Lee", "room6b");
+    await until(async () => !(await st(L)).paused, "L joined and playing", 8000);
+    await sleep(2000);
+    // L is the follower (K pressed play last); L seeks itself.
+    await ev(L, () => { document.getElementById("long").currentTime = 240; });
+    await until(async () => (await st(K)).t > 239, "K followed L to 240", 15000);
+    const t0 = Date.now(); let minL = Infinity;
+    while (Date.now() - t0 < 6000) { minL = Math.min(minL, (await st(L)).t); await sleep(100); }
+    const seekMs = await L.page.evaluate(() => window.__seekMs.slice());
+    const [k, l] = [await st(K), await st(L)];
+    assert(minL > 239, `L was pulled back to ${minL.toFixed(1)}`);
+    assert(Math.abs(k.t - l.t) < 2.5, `out of sync K=${k.t} L=${l.t}`);
+    await K.ctx.close(); await L.ctx.close();
+    return `L seek durations ${JSON.stringify(seekMs)}ms; L min=${minL.toFixed(1)}; K=${k.t.toFixed(1)} L=${l.t.toFixed(1)}`;
+  });
+
   await scenario("#13 relay down -> amber 'Reconnecting…' pill; back up -> 'Synced with'", async () => {
     await stopRelay();
     await until(async () => /Reconnecting…/.test((await pill(A)) || "") && /amber/.test((await pill(A)) || ""), "reconnecting pill", 5000);

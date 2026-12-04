@@ -270,6 +270,9 @@
     if (msg.type === "demoted") deactivate();
     else if (msg.type === "status") activate(msg);
     else if (msg.type === "event" && msg.event && active) {
+      // The user's own seek is still loading (streams take seconds): a leader heartbeat now would
+      // see "drift" and seek us back, cancelling it. Its `seeked` will report it instead.
+      if (msg.event.kind === "state" && video.seeking && !pendingSeek) return;
       sync.setLocalTime(video.currentTime);
       sync.setPaused(video.paused);
       applyActions(sync.onRemote(msg.event, (msg.from && msg.from.name) || "Someone", msg.from && msg.from.id));
