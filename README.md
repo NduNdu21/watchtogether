@@ -76,7 +76,7 @@ Keep the unzipped folder where it is afterwards. The browser loads the extension
 
 The extension talks to a tiny relay server. The address is in the popup under **Advanced**. It is `wss://watchtogether-bj50.onrender.com` (the free Render server); both of you need the same address. To use a server running on your own computer instead, put `ws://localhost:8787` there.
 
-The free Render server goes to sleep when nobody uses it, so the first connection of the night can take about 30 seconds while it wakes up.
+The free Render server goes to sleep when nobody uses it and takes 30–60 seconds to wake. To hide most of that wait, the extension starts waking it as soon as you open the popup or a movie page, before you press **Join room**.
 
 ## If something's off
 
