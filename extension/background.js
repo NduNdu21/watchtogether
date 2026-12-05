@@ -46,6 +46,22 @@ conn.onEvent(async ({ from, event }) => {
   toTabs({ type: "event", from, event });
 });
 
+// Free-tier hosting sleeps when idle and takes ~30-60 s to wake. Poke the relay over plain HTTP
+// as soon as someone looks likely to join (popup opened, a video page checked in) so it is
+// already waking by the time they press Join. At most once per WAKE_EVERY_MS per relay.
+const WAKE_EVERY_MS = 5 * 60 * 1000;
+const lastWake = new Map(); // wake URL -> ms timestamp
+async function wakeRelay() {
+  if (lastStatus.status === "connected") return;
+  const { serverUrl } = await chrome.storage.local.get("serverUrl");
+  const url = WTConfig.wakeUrl(serverUrl || DEFAULT_URL);
+  if (!url) return;
+  const now = Date.now();
+  if (now - (lastWake.get(url) || 0) < WAKE_EVERY_MS) return;
+  lastWake.set(url, now);
+  fetch(url, { method: "GET", cache: "no-store" }).catch(() => {}); // only the wake-up matters
+}
+
 async function resume() {
   const since = conn.getEpoch();
   const s = await chrome.storage.local.get(["name", "room", "serverUrl", "joined"]);
@@ -78,6 +94,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (e && e.frameId === sender.frameId) conn.send(msg.event);
     });
   } else if (msg.type === "hello") {
+    wakeRelay();
     if (!sender.tab) { sendResponse({ type: "demoted" }); return; }
     tabsReady.then(() => {
       const tabId = sender.tab.id;
@@ -103,6 +120,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   } else if (msg.type === "status?") {
+    wakeRelay();
     sendResponse({ type: "status", ...lastStatus });
   }
 });
