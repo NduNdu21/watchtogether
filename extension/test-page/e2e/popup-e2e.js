@@ -28,10 +28,19 @@ async function waitText(p, re, label) {
   for (let i = 0; i < 60; i++) { const t = await text(p); if (re.test(t)) return t; await sleep(500); }
   throw new Error(`timeout ${label}: ${await text(p)}`);
 }
+async function assertRomanticNote(page) {
+  const note = page.locator("#romantic-note");
+  assert.equal(await note.isVisible(), true);
+  assert.equal(await note.innerText(), "I'm thinking of you, my love.");
+  assert.equal(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= document.documentElement.clientWidth
+  ), true);
+}
 
 (async () => {
   await startServer();
   const A = await profile("a"), B = await profile("b");
+  for (const p of [A.page, B.page]) await assertRomanticNote(p);
   for (const [p, n] of [[A.page, "Ann"], [B.page, "Bob"]]) {
     // The default server is the deployed Render relay; use the local one this test starts.
     await p.fill("#name", n); await p.fill("#room", "movienight");
@@ -42,6 +51,7 @@ async function waitText(p, re, label) {
     const t = await waitText(p, /Synced[\s\S]*Ann[\s\S]*Bob|Synced[\s\S]*Bob[\s\S]*Ann/, "2 members");
     console.log("CONNECTED:", t.replace(/\n/g, " | "));
     assert.equal(await p.locator("#people > div").count(), 2);
+    await assertRomanticNote(p);
   }
   await stopServer();
   for (const p of [A.page, B.page]) console.log("AFTER KILL:", (await waitText(p, /Connecting/, "connecting")).replace(/\n/g, " | "));
@@ -54,6 +64,7 @@ async function waitText(p, re, label) {
   }
   // popup reopen shows state from storage/background
   await A.page.reload();
+  await assertRomanticNote(A.page);
   console.log("REOPENED:", (await waitText(A.page, /Synced/, "reopen")).replace(/\n/g, " | "));
   console.log("E2E PASS");
   await A.ctx.close(); await B.ctx.close(); server.kill();
